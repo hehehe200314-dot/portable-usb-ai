@@ -54,8 +54,12 @@ $PythonZip = Join-Path $Temp $PythonName
 $PythonUrl = "$PythonBase/$PythonName"
 Write-Host ""
 Write-Host "[1/3] Portable Python $PythonVersion (official python.org)" -ForegroundColor Green
+# Remove older embedded runtimes first so stale DLLs and *_._pth files cannot be selected.
+$PythonRuntime = Join-Path $Root "runtime\python"
+if (Test-Path $PythonRuntime) { Remove-Item -LiteralPath $PythonRuntime -Recurse -Force }
+Ensure-Dir $PythonRuntime
 Download-File $PythonUrl $PythonZip
-Expand-Zip $PythonZip (Join-Path $Root "runtime\python")
+Expand-Zip $PythonZip $PythonRuntime
 
 # Enable site imports in the embeddable distribution. The filename changes
 # between Python minor versions, so locate it rather than hard-code python312.
@@ -69,6 +73,9 @@ if ($PthText -match '(?m)^\s*#\s*import site\s*$') {
 
 Write-Host ""
 Write-Host "[2/3] Latest available llama.cpp Windows CPU x64 build (GitHub)" -ForegroundColor Green
+$LlamaRuntime = Join-Path $Root "runtime\llama"
+if (Test-Path $LlamaRuntime) { Remove-Item -LiteralPath $LlamaRuntime -Recurse -Force }
+Ensure-Dir $LlamaRuntime
 $Headers = @{ "User-Agent" = "Portable-USB-AI-Installer"; "Accept" = "application/vnd.github+json" }
 $ReleaseApi = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=20"
 try {
@@ -100,7 +107,7 @@ Write-Host "Selected release: $($ChosenRelease.tag_name)"
 Write-Host "Selected asset:   $($Asset.name)"
 $LlamaZip = Join-Path $Temp $Asset.name
 Download-File $Asset.browser_download_url $LlamaZip
-Expand-Zip $LlamaZip (Join-Path $Root "runtime\llama")
+Expand-Zip $LlamaZip $LlamaRuntime
 
 $Server = Get-ChildItem (Join-Path $Root "runtime\llama") -Filter "llama-server.exe" -Recurse | Select-Object -First 1
 if (-not $Server) {
