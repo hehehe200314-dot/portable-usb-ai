@@ -96,12 +96,16 @@ def fetch_url(url, limit=18000):
 def search_web(query):
     require_online()
     q = urllib.parse.quote_plus(query[:300])
-    html = fetch_url("https://html.duckduckgo.com/html/?q=" + q, 14000)
-    # DuckDuckGo HTML result links are extracted conservatively.
+    search_url = "https://html.duckduckgo.com/html/?q=" + q
+    req = urllib.request.Request(search_url, headers={"User-Agent": "Mozilla/5.0 PortableUSB-AI/1.0"})
+    with urllib.request.urlopen(req, timeout=15) as response:
+        html = response.read(1_500_000).decode("utf-8", errors="replace")
+    # Extract result links from DuckDuckGo's HTML response before stripping markup.
     results = []
-    for match in re.finditer(r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>', html, re.I):
+    for match in re.finditer(r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>', html, re.I | re.S):
         href = match.group(1)
         title = re.sub(r"<.*?>", "", match.group(2)).strip()
+        title = re.sub(r"\\s+", " ", title)
         href = urllib.parse.unquote(href)
         if "uddg=" in href:
             href = urllib.parse.parse_qs(urllib.parse.urlparse(href).query).get("uddg", [href])[0]
