@@ -17,7 +17,7 @@ The installer downloads these components directly to the USB. Versions below are
 | llama.cpp | Latest matching Windows CPU x64 release asset | [Official releases](https://github.com/ggml-org/llama.cpp/releases) | CPU-only build for Intel HD 520 laptop; no CUDA needed |
 | AI model | Qwen2.5 1.5B Instruct Q4_K_M GGUF | [Hugging Face model files](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF) | Smaller model suited to 8 GB RAM and CPU-only inference |
 
-The installer prints the exact llama.cpp release tag and asset filename it selects. It does not silently guess a CUDA build.
+The installer prints the exact llama.cpp release tag and asset filename it selects. It does not silently guess a CUDA build. It also installs/updates Microsoft Visual C++ x64 runtime on the host Windows installation when required; this shared runtime is not portable to USB.
 
 ## What this project does
 - Installs a portable Python runtime, llama.cpp CPU runtime and a small GGUF model onto the selected USB drive.
