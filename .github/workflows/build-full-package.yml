@@ -1,0 +1,204 @@
+name: Build complete USB AI package
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/build-full-package.yml"
+      - "app/**"
+      - "config/**"
+      - "scripts/**"
+      - "docs/**"
+      - "START.bat"
+      - "SET-OFFLINE.bat"
+      - "BENCHMARK.bat"
+      - "README.md"
+      - "LICENSE"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows-x64:
+    runs-on: windows-latest
+    timeout-minutes: 180
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v4
+
+      - name: Create package folders
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $stage = Join-Path $env:RUNNER_TEMP "PORTABLE_USB_AI"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          foreach ($dir in @("app","config","scripts","docs","models","runtime/python","runtime/llama","redist","chats","logs","knowledge","database")) {
+            New-Item -ItemType Directory -Force -Path (Join-Path $stage $dir) | Out-Null
+          }
+          foreach ($item in @("app","config","scripts","docs")) {
+            Copy-Item -Path (Join-Path $env:GITHUB_WORKSPACE $item) -Destination $stage -Recurse -Force
+          }
+          foreach ($file in @("START.bat","SET-OFFLINE.bat","BENCHMARK.bat","README.md","LICENSE","INSTALL.bat")) {
+            if (Test-Path (Join-Path $env:GITHUB_WORKSPACE $file)) {
+              Copy-Item (Join-Path $env:GITHUB_WORKSPACE $file) -Destination $stage -Force
+            }
+          }
+          "PACKAGE_ROOT=$stage" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Download portable Python x64
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = "3.12.10"
+          $url = "https://www.python.org/ftp/python/$version/python-$version-embed-amd64.zip"
+          $zip = Join-Path $env:RUNNER_TEMP "python-embed.zip"
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $env:PACKAGE_ROOT "runtime/python") -Force
+          $pth = Get-ChildItem (Join-Path $env:PACKAGE_ROOT "runtime/python") -Filter "python*._pth" | Select-Object -First 1
+          if (-not $pth) { throw "Python embeddable ._pth file missing." }
+          $txt = Get-Content $pth.FullName -Raw
+          $txt = $txt -replace '(?m)^\s*#\s*import site\s*$', 'import site'
+          Set-Content -Path $pth.FullName -Value $txt -Encoding ASCII
+          & (Join-Path $env:PACKAGE_ROOT "runtime/python/python.exe") --version
+          if ($LASTEXITCODE -ne 0) { throw "Bundled Python failed smoke test." }
+
+      - name: Download latest llama.cpp Windows CPU x64
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $headers = @{ "User-Agent" = "Portable-USB-AI-Packager"; "Accept" = "application/vnd.github+json" }
+          $releases = Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=20"
+          $asset = $null
+          $release = $null
+          foreach ($r in $releases) {
+            $candidate = $r.assets | Where-Object { $_.name -match 'bin-win-cpu-x64.*\.zip$' -or $_.name -match 'win-cpu-x64.*\.zip$' } | Select-Object -First 1
+            if ($candidate) { $asset = $candidate; $release = $r; break }
+          }
+          if (-not $asset) { throw "No Windows CPU x64 llama.cpp ZIP found in the latest 20 releases." }
+          Write-Host "Selected llama.cpp release: $($release.tag_name)"
+          Write-Host "Selected asset: $($asset.name)"
+          $zip = Join-Path $env:RUNNER_TEMP $asset.name
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zip
+          Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $env:PACKAGE_ROOT "runtime/llama") -Force
+          $server = Get-ChildItem (Join-Path $env:PACKAGE_ROOT "runtime/llama") -Filter "llama-server.exe" -Recurse | Select-Object -First 1
+          if (-not $server) { throw "llama-server.exe not found in extracted release." }
+          & $server.FullName --version
+          if ($LASTEXITCODE -ne 0) { throw "Bundled llama-server failed smoke test." }
+          $relative = $server.FullName.Substring($env:PACKAGE_ROOT.Length).TrimStart('\','/').Replace('\','/')
+          $cfgPath = Join-Path $env:PACKAGE_ROOT "config/settings.json"
+          $cfg = Get-Content $cfgPath -Raw | ConvertFrom-Json
+          $cfg.llama_server = $relative
+          $cfg | ConvertTo-Json -Depth 5 | Set-Content -Path $cfgPath -Encoding UTF8
+
+      - name: Download Qwen2.5 1.5B Q4_K_M model
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $url = "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf"
+          $model = Join-Path $env:PACKAGE_ROOT "models/qwen2.5-1.5b-instruct-q4_k_m.gguf"
+          curl.exe -L --fail --retry 5 --retry-delay 3 --output $model $url
+          if ($LASTEXITCODE -ne 0) { throw "Qwen model download failed." }
+          if ((Get-Item $model).Length -lt 500MB) { throw "Downloaded model is unexpectedly small; likely incomplete." }
+          Get-Item $model | Select-Object Name,Length
+
+      - name: Bundle Microsoft Visual C++ x64 runtime installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $url = "https://aka.ms/vc14/vc_redist.x64.exe"
+          $dest = Join-Path $env:PACKAGE_ROOT "redist/vc_redist.x64.exe"
+          Invoke-WebRequest -Uri $url -OutFile $dest
+          if ((Get-Item $dest).Length -lt 1MB) { throw "VC++ redistributable download appears incomplete." }
+
+      - name: Configure bundled startup and package information
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = $env:PACKAGE_ROOT
+          $start = @'
+          @echo off
+          setlocal
+          cd /d "%~dp0"
+          title Portable USB AI
+          echo.
+          echo ==========================================
+          echo          PORTABLE USB AI
+          echo ==========================================
+          echo.
+          if not exist "runtime\python\python.exe" (
+            echo ERROR: Bundled Python is missing. Re-download the full package.
+            pause
+            exit /b 1
+          )
+          if not exist "models\qwen2.5-1.5b-instruct-q4_k_m.gguf" (
+            echo ERROR: Bundled AI model is missing. Re-download the full package.
+            pause
+            exit /b 1
+          )
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $c=Get-Content '%~dp0config\settings.json' -Raw | ConvertFrom-Json; $p=Join-Path '%~dp0' $c.llama_server; if (-not (Test-Path -LiteralPath $p)) { Write-Host ('llama-server missing: '+$p) -ForegroundColor Red; exit 2 }; $k='HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64'; $v=Get-ItemProperty $k -ErrorAction SilentlyContinue; if (-not $v -or $v.Installed -ne 1) { $r=Join-Path '%~dp0' 'redist\vc_redist.x64.exe'; if (-not (Test-Path $r)) { Write-Host 'VC++ runtime installer missing.'; exit 3 }; Write-Host 'Installing Microsoft Visual C++ runtime prerequisite...'; $p=Start-Process -FilePath $r -ArgumentList '/install /quiet /norestart' -Wait -PassThru -Verb RunAs; if ($p.ExitCode -eq 3010) { Write-Host 'Restart Windows, then run START.bat again.'; exit 4 }; if ($p.ExitCode -notin @(0,1638)) { Write-Host ('VC++ installation failed: '+$p.ExitCode); exit 5 } }; exit 0"
+          if errorlevel 1 (
+            echo.
+            echo Startup prerequisite check failed. Follow the message above.
+            pause
+            exit /b 1
+          )
+          echo Starting local AI. Approve the administrator prompt.
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath '%~dp0runtime\python\python.exe' -ArgumentList @('%~dp0app\server.py') -WorkingDirectory '%~dp0' -Verb RunAs"
+          if errorlevel 1 (
+            echo Could not start the AI application.
+            pause
+            exit /b 1
+          )
+          echo.
+          echo Dashboard: http://127.0.0.1:8080
+          echo Keep this USB connected while using the AI.
+          timeout /t 4 >nul
+          endlocal
+          '@
+          Set-Content -Path (Join-Path $root "START.bat") -Value $start -Encoding ASCII
+          $info = @"
+          PORTABLE USB AI - COMPLETE OFFLINE PACKAGE
+
+          Target: Windows 10/11 x64, CPU-only, 8 GB RAM
+          Model: Qwen2.5 1.5B Instruct Q4_K_M
+          Python: 3.12.10 embeddable x64
+          Engine: llama.cpp Windows CPU x64 (release tag printed in workflow log)
+
+          QUICK START
+          1. Extract this ZIP directly to your USB drive.
+          2. Keep the USB connected.
+          3. Double-click START.bat and approve the Windows administrator prompt.
+          4. Open http://127.0.0.1:8080 in your browser.
+          5. The AI starts in OFFLINE mode. Enable internet only from the dashboard.
+
+          Everything needed for AI inference is included in this package. No setup-time model/runtime download is required.
+          Microsoft Visual C++ runtime installer is bundled and is installed on the Windows host only if missing.
+          The package stores its model, application, chats and logs on this USB. Windows may still use host paging/temp files.
+          "@
+          Set-Content -Path (Join-Path $root "PACKAGE-README.txt") -Value $info -Encoding UTF8
+          # Verify expected package files and paths.
+          $required = @("START.bat","app/server.py","config/settings.json","runtime/python/python.exe","models/qwen2.5-1.5b-instruct-q4_k_m.gguf","redist/vc_redist.x64.exe")
+          foreach ($f in $required) { if (-not (Test-Path (Join-Path $root $f))) { throw "Package file missing: $f" } }
+          $py = Join-Path $root "runtime/python/python.exe"
+          & $py -m py_compile (Join-Path $root "app/server.py")
+          if ($LASTEXITCODE -ne 0) { throw "Application Python compile check failed." }
+
+      - name: Create one ZIP package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $zip = Join-Path $env:RUNNER_TEMP "PORTABLE-USB-AI-FULL-WINDOWS-x64.zip"
+          if (Test-Path $zip) { Remove-Item $zip -Force }
+          tar.exe -a -c -f $zip -C $env:RUNNER_TEMP "PORTABLE_USB_AI"
+          if ($LASTEXITCODE -ne 0) { throw "ZIP creation failed." }
+          Get-Item $zip | Select-Object Name,Length
+
+      - name: Upload complete package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PORTABLE-USB-AI-FULL-WINDOWS-x64
+          path: ${{ runner.temp }}/PORTABLE-USB-AI-FULL-WINDOWS-x64.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
