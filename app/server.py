@@ -86,11 +86,11 @@ def fetch_url(url, limit=18000):
         data = response.read(2_000_000)
         charset = response.headers.get_content_charset() or "utf-8"
     text = data.decode(charset, errors="replace")
-    text = re.sub(r"(?is)<(script|style|noscript).*?>.*?</\\1>", " ", text)
+    text = re.sub(r"(?is)<(script|style|noscript).*?>.*?</\1>", " ", text)
     text = re.sub(r"(?s)<[^>]+>", " ", text)
     text = re.sub(r"&nbsp;|&#160;", " ", text)
     text = re.sub(r"&amp;", "&", text)
-    text = re.sub(r"\\s+", " ", text).strip()
+    text = re.sub(r"\s+", " ", text).strip()
     return text[:limit]
 
 def search_web(query):
@@ -105,7 +105,7 @@ def search_web(query):
     for match in re.finditer(r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>', html, re.I | re.S):
         href = match.group(1)
         title = re.sub(r"<.*?>", "", match.group(2)).strip()
-        title = re.sub(r"\\s+", " ", title)
+        title = re.sub(r"\s+", " ", title)
         href = urllib.parse.unquote(href)
         if "uddg=" in href:
             href = urllib.parse.parse_qs(urllib.parse.urlparse(href).query).get("uddg", [href])[0]
