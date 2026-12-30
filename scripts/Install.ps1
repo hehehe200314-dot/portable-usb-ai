@@ -4,75 +4,142 @@ $ProgressPreference = "SilentlyContinue"
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root
 
-function Ensure-Dir($Path) {
+function Ensure-Dir([string]$Path) {
     New-Item -ItemType Directory -Force -Path $Path | Out-Null
 }
-function Download-File($Url, $Destination) {
-    Write-Host "Downloading $Url"
+function Download-File([string]$Url, [string]$Destination) {
+    Write-Host ""
+    Write-Host "Downloading: $Url" -ForegroundColor Cyan
+    Write-Host "Saving to:    $Destination"
+    if (Test-Path $Destination) { Remove-Item -LiteralPath $Destination -Force }
     Invoke-WebRequest -Uri $Url -OutFile $Destination -UseBasicParsing
+    if (-not (Test-Path $Destination) -or (Get-Item $Destination).Length -lt 1024) {
+        throw "Download failed or returned an unexpectedly small file: $Destination"
+    }
 }
-function Expand-Zip($Zip, $Destination) {
+function Expand-Zip([string]$Zip, [string]$Destination) {
     Ensure-Dir $Destination
+    Write-Host "Extracting $([IO.Path]::GetFileName($Zip)) ..."
     Expand-Archive -LiteralPath $Zip -DestinationPath $Destination -Force
+}
+
+Write-Host "============================================================" -ForegroundColor Cyan
+Write-Host " PORTABLE USB AI - AUTOMATIC INSTALLER"
+Write-Host " Windows x64 | CPU mode | all project files stored on USB"
+Write-Host "============================================================" -ForegroundColor Cyan
+
+if (-not [Environment]::Is64BitOperatingSystem) {
+    throw "This build requires 64-bit Windows."
+}
+$Drive = [IO.Path]::GetPathRoot($Root)
+$FreeGB = [math]::Round((Get-PSDrive -Name $Drive.Substring(0,1)).Free / 1GB, 2)
+Write-Host "USB/project location: $Root"
+Write-Host "Free space on drive:  $FreeGB GB"
+if ($FreeGB -lt 3.5) {
+    throw "At least 3.5 GB free space is recommended. Free space and run INSTALL.bat again."
 }
 
 foreach ($d in @("runtime\python","runtime\llama","models","chats","knowledge","database","logs","config")) {
     Ensure-Dir (Join-Path $Root $d)
 }
-
 $Temp = Join-Path $Root "logs\download-temp"
 Ensure-Dir $Temp
 
-# Portable Python 3.12 embeddable package (x64). No system-wide installation.
-$PythonZip = Join-Path $Temp "python-3.12.10-embed-amd64.zip"
-$PythonUrl = "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip"
+# Python 3.15.3 is the latest stable Python release as of 30 Dec 2026.
+# Use the official Windows embeddable x64 ZIP: portable, no system-wide install.
+$PythonVersion = "3.15.3"
+$PythonBase = "https://www.python.org/ftp/python/$PythonVersion"
+$PythonName = "python-$PythonVersion-embed-amd64.zip"
+$PythonZip = Join-Path $Temp $PythonName
+$PythonUrl = "$PythonBase/$PythonName"
+Write-Host ""
+Write-Host "[1/3] Portable Python $PythonVersion (official python.org)" -ForegroundColor Green
 Download-File $PythonUrl $PythonZip
 Expand-Zip $PythonZip (Join-Path $Root "runtime\python")
 
-# Enable site imports in the embeddable distribution (needed for normal stdlib site setup).
-$Pth = Join-Path $Root "runtime\python\python312._pth"
-if (Test-Path $Pth) {
-    $Text = Get-Content $Pth -Raw
-    $Text = $Text -replace '#import site', 'import site'
-    Set-Content -Path $Pth -Value $Text -Encoding ASCII
+# Enable site imports in the embeddable distribution. The filename changes
+# between Python minor versions, so locate it rather than hard-code python312.
+$Pth = Get-ChildItem (Join-Path $Root "runtime\python") -Filter "python*._pth" | Select-Object -First 1
+if (-not $Pth) { throw "Python embeddable configuration file (*._pth) was not found." }
+$PthText = Get-Content $Pth.FullName -Raw
+if ($PthText -match '(?m)^\s*#\s*import site\s*$') {
+    $PthText = $PthText -replace '(?m)^\s*#\s*import site\s*$', 'import site'
+    Set-Content -Path $Pth.FullName -Value $PthText -Encoding ASCII
 }
 
-# Find latest official llama.cpp Windows CPU x64 release asset.
+Write-Host ""
+Write-Host "[2/3] Latest available llama.cpp Windows CPU x64 build (GitHub)" -ForegroundColor Green
 $Headers = @{ "User-Agent" = "Portable-USB-AI-Installer"; "Accept" = "application/vnd.github+json" }
-$Release = Invoke-RestMethod -Headers $Headers -Uri "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest"
-$Asset = $Release.assets | Where-Object {
-    $_.name -match 'win-cpu-x64.*\.zip$' -or $_.name -match 'bin-win-cpu-x64.*\.zip$'
-} | Select-Object -First 1
-if (-not $Asset) {
-    throw "Could not identify the official llama.cpp Windows CPU x64 ZIP in latest release. Download it manually from https://github.com/ggml-org/llama.cpp/releases and extract its contents into runtime\llama."
+$ReleaseApi = "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=20"
+try {
+    $Releases = Invoke-RestMethod -Headers $Headers -Uri $ReleaseApi
+} catch {
+    throw "Could not query GitHub releases for llama.cpp. Check internet/proxy access and retry. Details: $($_.Exception.Message)"
 }
+$ChosenRelease = $null
+$Asset = $null
+foreach ($r in $Releases) {
+    $candidate = $r.assets | Where-Object {
+        $_.name -match '^llama-.*-bin-win-cpu-x64\.zip$' -or
+        $_.name -match 'bin-win-cpu-x64.*\.zip$' -or
+        $_.name -match 'win-cpu-x64.*\.zip$'
+    } | Select-Object -First 1
+    if ($candidate) {
+        $ChosenRelease = $r
+        $Asset = $candidate
+        break
+    }
+}
+if (-not $Asset) {
+    $Available = @()
+    foreach ($r in $Releases) { $Available += @($r.assets | ForEach-Object { $_.name }) }
+    $AssetList = ($Available | Select-Object -First 20) -join ", "
+    throw "No Windows CPU x64 ZIP was found in the 20 latest llama.cpp releases. Assets seen: $AssetList. Open https://github.com/ggml-org/llama.cpp/releases and download the asset whose name ends in bin-win-cpu-x64.zip."
+}
+Write-Host "Selected release: $($ChosenRelease.tag_name)"
+Write-Host "Selected asset:   $($Asset.name)"
 $LlamaZip = Join-Path $Temp $Asset.name
 Download-File $Asset.browser_download_url $LlamaZip
 Expand-Zip $LlamaZip (Join-Path $Root "runtime\llama")
 
 $Server = Get-ChildItem (Join-Path $Root "runtime\llama") -Filter "llama-server.exe" -Recurse | Select-Object -First 1
-if (-not $Server) { throw "llama-server.exe was not found after extraction. Check the release archive." }
-
-# Download the official Qwen GGUF model from Hugging Face.
-$Model = Join-Path $Root "models\qwen2.5-1.5b-instruct-q4_k_m.gguf"
-$ModelUrl = "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf"
-if (-not (Test-Path $Model)) {
-    Download-File $ModelUrl $Model
+if (-not $Server) {
+    throw "The ZIP was downloaded and extracted, but llama-server.exe was not found. Delete runtime\llama and rerun INSTALL.bat. If it repeats, use the manual instructions in docs\INSTALLATION.md."
 }
 
-# Save resolved llama-server path for the app.
+Write-Host ""
+Write-Host "[3/3] Qwen2.5 1.5B Instruct Q4_K_M model (Hugging Face)" -ForegroundColor Green
+$Model = Join-Path $Root "models\qwen2.5-1.5b-instruct-q4_k_m.gguf"
+$ModelUrl = "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf"
+if (-not (Test-Path $Model) -or (Get-Item $Model).Length -lt 500MB) {
+    Download-File $ModelUrl $Model
+} else {
+    Write-Host "Model already exists; keeping the existing file."
+}
+
+# Save the actual discovered server path in settings.
 $ConfigPath = Join-Path $Root "config\settings.json"
 $Config = Get-Content $ConfigPath -Raw | ConvertFrom-Json
 $Config.llama_server = $Server.FullName.Substring($Root.Length).TrimStart('\', '/').Replace('\', '/')
 $Config | ConvertTo-Json -Depth 5 | Set-Content -Path $ConfigPath -Encoding UTF8
 
-# Verify both runtimes.
-& (Join-Path $Root "runtime\python\python.exe") --version
+Write-Host ""
+Write-Host "Verifying installed components..." -ForegroundColor Cyan
+$PythonExe = Join-Path $Root "runtime\python\python.exe"
+& $PythonExe --version
 if ($LASTEXITCODE -ne 0) { throw "Portable Python failed its version check." }
 & $Server.FullName --version
-if ($LASTEXITCODE -ne 0) { throw "llama-server failed its version check. Check DLLs and CPU build." }
+if ($LASTEXITCODE -ne 0) { throw "llama-server failed its version check. Check the downloaded archive and required Windows runtime DLLs." }
+if ((Get-Item $Model).Length -lt 500MB) { throw "The GGUF model file is too small; the download may be incomplete." }
 
 Write-Host ""
-Write-Host "Installation successful."
-Write-Host "USB project root: $Root"
-Write-Host "Model: $Model"
+Write-Host "============================================================" -ForegroundColor Green
+Write-Host " INSTALLATION SUCCESSFUL"
+Write-Host " Python:      $PythonVersion (portable x64)"
+Write-Host " llama.cpp:   $($ChosenRelease.tag_name) (Windows CPU x64)"
+Write-Host " Model:       Qwen2.5 1.5B Instruct Q4_K_M"
+Write-Host " Python path: $PythonExe"
+Write-Host " Server path: $($Server.FullName)"
+Write-Host " Model path:  $Model"
+Write-Host "============================================================" -ForegroundColor Green
+Write-Host "Next: run START.bat, approve the administrator prompt, then open http://127.0.0.1:8080"
