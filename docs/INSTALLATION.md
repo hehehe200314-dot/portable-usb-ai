@@ -6,7 +6,7 @@
 - Keep at least 4 GB free on the USB (more is helpful for downloads and temporary ZIP files).
 - Connect to the internet for the first installation only.
 - No system-wide Python installation, CUDA toolkit, Visual Studio, or NVIDIA GPU is required.
-- The installer uses official project downloads and puts the runtimes/model inside the USB project folder.
+- The installer downloads Python, llama.cpp and the model to USB. It also installs/updates Microsoft Visual C++ x64 runtime on Windows because native Windows binaries may need it. This one shared runtime is installed on the host PC, not kept portable on the USB.
 
 ## What gets installed
 
@@ -14,6 +14,7 @@
 |---|---|---|
 | Portable Python | Python 3.15.3 x64 embeddable ZIP | [Official Python 3.15.3 release](https://www.python.org/downloads/release/python-3153/) |
 | Inference engine | Newest llama.cpp release containing a Windows CPU x64 ZIP; exact tag and ZIP name are printed during install | [Official llama.cpp releases](https://github.com/ggml-org/llama.cpp/releases) |
+| Microsoft runtime | Latest supported Visual C++ v14 x64 Redistributable | [Microsoft official download](https://aka.ms/vc14/vc_redist.x64.exe) | Required by some Windows native binaries |
 | Local AI model | Qwen2.5 1.5B Instruct Q4_K_M GGUF | [Official Qwen2.5 GGUF repository](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF) |
 
 The llama.cpp installer searches the 20 newest GitHub releases, including build-tagged releases, and selects the newest matching asset whose filename identifies Windows CPU x64. It does not select CUDA, Vulkan, ARM, or other GPU-specific packages.
@@ -23,8 +24,9 @@ The llama.cpp installer searches the 20 newest GitHub releases, including build-
 2. Extract the ZIP into a folder on the USB, e.g. `H:\PORTABLE_AI`. Make sure `INSTALL.bat` is directly inside that folder, not inside an extra nested folder.
 3. Connect to the internet and double-click `INSTALL.bat`.
 4. A PowerShell window shows each component, download URL, selected llama.cpp tag, and verification result. Keep the USB connected and do not close the window.
-5. When it says INSTALLATION SUCCESSFUL, run `START.bat` and approve the administrator prompt.
-6. Open [http://127.0.0.1:8080](http://127.0.0.1:8080).
+5. When asked, approve the administrator prompt for the Microsoft Visual C++ runtime installation/update.
+6. When it says INSTALLATION SUCCESSFUL, run `START.bat` and approve the administrator prompt.
+7. Open [http://127.0.0.1:8080](http://127.0.0.1:8080).
 
 ## Manual recovery if automatic llama.cpp selection fails
 1. Open [official llama.cpp releases](https://github.com/ggml-org/llama.cpp/releases).
