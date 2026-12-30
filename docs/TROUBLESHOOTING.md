@@ -1,10 +1,13 @@
 # Troubleshooting
 
 ## llama-server exits immediately or prints no version
-- Confirm `runtime\llama\llama-server.exe` exists.
-- Confirm all DLL files from the same release archive are alongside the executable.
-- Download the Windows x64 CPU build, not CUDA or ARM.
-- Run `runtime\llama\llama-server.exe --version` from PowerShell and inspect its exit code.
+- Re-download the current repository ZIP and replace the old project scripts.
+- Run `INSTALL.bat` again. The updated installer installs/updates the official Microsoft Visual C++ x64 Redistributable from https://aka.ms/vc14/vc_redist.x64.exe.
+- Approve the UAC administrator prompt when the Visual C++ installer appears.
+- The official llama.cpp Windows CPU ZIP must be extracted as a complete folder. Keep every DLL from that ZIP together with `llama-server.exe`; do not copy only the EXE.
+- If the installer reports exit code `0xC0000135`, Windows could not load a required DLL. Install the Microsoft runtime manually from the link above, restart Windows, and rerun `INSTALL.bat`.
+- Do not download individual DLL files from random DLL websites.
+- If it still fails, run `powershell -ExecutionPolicy Bypass -File .\scripts\Diagnostics.ps1` and send the full output. Also send the exact exit code and any Windows missing-DLL dialog text.
 - See `logs\llama.log` after app startup.
 
 ## Installer cannot find a llama.cpp ZIP
