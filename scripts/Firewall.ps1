@@ -20,6 +20,6 @@ foreach ($t in $targets) {
     }
     $existing = Get-NetFirewallRule -Name $t.Name -ErrorAction SilentlyContinue
     if ($existing) { Remove-NetFirewallRule -Name $t.Name }
-    New-NetFirewallRule -Name $t.Name -DisplayName $t.Name -Direction Outbound -Program $t.Path -Action Block -Profile Any -Enabled ($Mode -eq "Offline") | Out-Null
+    New-NetFirewallRule -Name $t.Name -DisplayName $t.Name -Direction Outbound -Program $t.Path -Action Block -Profile Any -RemoteAddress Internet -Enabled ($Mode -eq "Offline") | Out-Null
 }
 Write-Output "Portable USB AI network mode: $Mode"
