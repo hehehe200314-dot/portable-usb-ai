@@ -63,7 +63,7 @@ if (-not (Test-Path $Model)) {
 # Save resolved llama-server path for the app.
 $ConfigPath = Join-Path $Root "config\settings.json"
 $Config = Get-Content $ConfigPath -Raw | ConvertFrom-Json
-$Config.llama_server = [System.IO.Path]::GetRelativePath($Root, $Server.FullName).Replace('\','/')
+$Config.llama_server = $Server.FullName.Substring($Root.Length).TrimStart('\', '/').Replace('\', '/')
 $Config | ConvertTo-Json -Depth 5 | Set-Content -Path $ConfigPath -Encoding UTF8
 
 # Verify both runtimes.
