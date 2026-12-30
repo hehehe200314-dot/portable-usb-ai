@@ -110,23 +110,17 @@ Download-File $Asset.browser_download_url $LlamaZip
 Expand-Zip $LlamaZip $LlamaRuntime
 
 # llama.cpp Windows CPU binaries may depend on Microsoft's Visual C++ v14 runtime.
-# Install the official x64 redistributable when it is not already registered.
+# Always run the official installer: it upgrades older versions and safely leaves a newer one in place.
 Write-Host ""
-Write-Host "[3/4] Checking Microsoft Visual C++ x64 runtime" -ForegroundColor Green
-$VcRuntimeKey = "HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64"
-$VcRuntime = Get-ItemProperty -Path $VcRuntimeKey -ErrorAction SilentlyContinue
-if (-not $VcRuntime -or $VcRuntime.Installed -ne 1) {
-    $VcRedist = Join-Path $Temp "vc_redist.x64.exe"
-    Download-File "https://aka.ms/vc14/vc_redist.x64.exe" $VcRedist
-    Write-Host "Microsoft Visual C++ runtime is missing. Windows will request administrator approval."
-    $VcProcess = Start-Process -FilePath $VcRedist -ArgumentList "/install /quiet /norestart" -Wait -PassThru -Verb RunAs
-    if ($VcProcess.ExitCode -notin @(0, 1638, 3010)) {
-        throw "Microsoft Visual C++ Redistributable installation failed with exit code $($VcProcess.ExitCode). Install it manually from https://aka.ms/vc14/vc_redist.x64.exe and rerun INSTALL.bat."
-    }
-    Write-Host "Microsoft Visual C++ runtime installer exit code: $($VcProcess.ExitCode)"
-} else {
-    Write-Host "Microsoft Visual C++ x64 runtime is already installed (version $($VcRuntime.Version))."
+Write-Host "[3/4] Checking/updating Microsoft Visual C++ x64 runtime" -ForegroundColor Green
+$VcRedist = Join-Path $Temp "vc_redist.x64.exe"
+Download-File "https://aka.ms/vc14/vc_redist.x64.exe" $VcRedist
+Write-Host "Installing/updating Microsoft's official Visual C++ runtime. Approve the Windows administrator prompt."
+$VcProcess = Start-Process -FilePath $VcRedist -ArgumentList "/install /quiet /norestart" -Wait -PassThru -Verb RunAs
+if ($VcProcess.ExitCode -notin @(0, 1638, 3010)) {
+    throw "Microsoft Visual C++ Redistributable installation failed with exit code $($VcProcess.ExitCode). Install it manually from https://aka.ms/vc14/vc_redist.x64.exe and rerun INSTALL.bat."
 }
+Write-Host "Microsoft Visual C++ runtime installer exit code: $($VcProcess.ExitCode) (0, 1638 or 3010 are accepted)."
 
 $Server = Get-ChildItem (Join-Path $Root "runtime\llama") -Filter "llama-server.exe" -Recurse | Select-Object -First 1
 if (-not $Server) {
