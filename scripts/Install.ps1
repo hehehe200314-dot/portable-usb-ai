@@ -109,13 +109,32 @@ $LlamaZip = Join-Path $Temp $Asset.name
 Download-File $Asset.browser_download_url $LlamaZip
 Expand-Zip $LlamaZip $LlamaRuntime
 
+# llama.cpp Windows CPU binaries may depend on Microsoft's Visual C++ v14 runtime.
+# Install the official x64 redistributable when it is not already registered.
+Write-Host ""
+Write-Host "[3/4] Checking Microsoft Visual C++ x64 runtime" -ForegroundColor Green
+$VcRuntimeKey = "HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64"
+$VcRuntime = Get-ItemProperty -Path $VcRuntimeKey -ErrorAction SilentlyContinue
+if (-not $VcRuntime -or $VcRuntime.Installed -ne 1) {
+    $VcRedist = Join-Path $Temp "vc_redist.x64.exe"
+    Download-File "https://aka.ms/vc14/vc_redist.x64.exe" $VcRedist
+    Write-Host "Microsoft Visual C++ runtime is missing. Windows will request administrator approval."
+    $VcProcess = Start-Process -FilePath $VcRedist -ArgumentList "/install /quiet /norestart" -Wait -PassThru -Verb RunAs
+    if ($VcProcess.ExitCode -notin @(0, 1638, 3010)) {
+        throw "Microsoft Visual C++ Redistributable installation failed with exit code $($VcProcess.ExitCode). Install it manually from https://aka.ms/vc14/vc_redist.x64.exe and rerun INSTALL.bat."
+    }
+    Write-Host "Microsoft Visual C++ runtime installer exit code: $($VcProcess.ExitCode)"
+} else {
+    Write-Host "Microsoft Visual C++ x64 runtime is already installed (version $($VcRuntime.Version))."
+}
+
 $Server = Get-ChildItem (Join-Path $Root "runtime\llama") -Filter "llama-server.exe" -Recurse | Select-Object -First 1
 if (-not $Server) {
     throw "The ZIP was downloaded and extracted, but llama-server.exe was not found. Delete runtime\llama and rerun INSTALL.bat. If it repeats, use the manual instructions in docs\INSTALLATION.md."
 }
 
 Write-Host ""
-Write-Host "[3/3] Qwen2.5 1.5B Instruct Q4_K_M model (Hugging Face)" -ForegroundColor Green
+Write-Host "[4/4] Qwen2.5 1.5B Instruct Q4_K_M model (Hugging Face)" -ForegroundColor Green
 $Model = Join-Path $Root "models\qwen2.5-1.5b-instruct-q4_k_m.gguf"
 $ModelUrl = "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf"
 if (-not (Test-Path $Model) -or (Get-Item $Model).Length -lt 500MB) {
@@ -135,8 +154,20 @@ Write-Host "Verifying installed components..." -ForegroundColor Cyan
 $PythonExe = Join-Path $Root "runtime\python\python.exe"
 & $PythonExe --version
 if ($LASTEXITCODE -ne 0) { throw "Portable Python failed its version check." }
-& $Server.FullName --version
-if ($LASTEXITCODE -ne 0) { throw "llama-server failed its version check. Check the downloaded archive and required Windows runtime DLLs." }
+$VersionOutput = & $Server.FullName --version 2>&1 | Out-String
+$ServerExitCode = $LASTEXITCODE
+Write-Host $VersionOutput
+if ($ServerExitCode -ne 0) {
+    $ExitHex = "0x{0:X8}" -f ($ServerExitCode -band 0xffffffff)
+    Write-Host "llama-server exit code: $ServerExitCode ($ExitHex)" -ForegroundColor Red
+    Write-Host "llama-server location: $($Server.FullName)"
+    Write-Host "DLL files found beside/under the runtime:"
+    Get-ChildItem (Split-Path -Parent $Server.FullName) -Filter "*.dll" -Recurse | Select-Object -ExpandProperty Name -Unique | Write-Host
+    if ($ExitHex -eq "0xC0000135") {
+        throw "Windows could not load a required DLL (0xC0000135). The installer attempted to install Microsoft's VC++ x64 runtime. If the error remains, install it manually from https://aka.ms/vc14/vc_redist.x64.exe, restart Windows, and rerun INSTALL.bat."
+    }
+    throw "llama-server --version failed with exit code $ServerExitCode ($ExitHex). See the output above. Do not download individual DLLs from third-party sites."
+}
 if ((Get-Item $Model).Length -lt 500MB) { throw "The GGUF model file is too small; the download may be incomplete." }
 
 Write-Host ""
