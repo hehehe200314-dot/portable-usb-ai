@@ -1,0 +1,11 @@
+# Local downloads and model weights
+runtime/
+models/
+chats/
+knowledge/
+database/
+logs/
+*.gguf
+*.zip
+__pycache__/
+*.pyc
